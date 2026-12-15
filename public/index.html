@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TailGuard — Solana long-tail due-diligence agent</title>
+<style>
+  :root { color-scheme: dark; --bg:#0b1020; --card:#141b33; --line:#26305a; --text:#e8ecff; --muted:#9aa6d6; --good:#37d99a; --warn:#ffb84d; --bad:#ff6b81; --accent:#7c5cff; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.5 system-ui, sans-serif; background:radial-gradient(1000px 500px at 80% -10%, #23306b, var(--bg)); color:var(--text); }
+  main { max-width: 920px; margin: 0 auto; padding: 40px 20px 64px; }
+  h1 { font-size: 40px; margin: 0 0 6px; letter-spacing: -.5px; }
+  h1 span { color: var(--good); }
+  .sub { color: var(--muted); margin: 0 0 28px; max-width: 640px; }
+  .card { background: var(--card); border:1px solid var(--line); border-radius:16px; padding:20px; margin-bottom:16px; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; }
+  input { flex:1 1 340px; padding:12px 14px; border-radius:10px; border:1px solid var(--line); background:#0d1330; color:var(--text); font-size:15px; }
+  button { padding:12px 18px; border:0; border-radius:10px; background:var(--accent); color:white; font-weight:600; cursor:pointer; }
+  button.ghost { background:transparent; border:1px solid var(--line); color:var(--muted); }
+  .score { display:flex; align-items:center; gap:20px; flex-wrap:wrap; }
+  .grade { font-size:56px; font-weight:800; width:96px; height:96px; display:grid; place-items:center; border-radius:50%; border:4px solid var(--good); }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; margin:16px 0; }
+  .stat { background:#0d1330; border:1px solid var(--line); border-radius:12px; padding:12px; }
+  .stat b { display:block; font-size:19px; }
+  .stat small { color:var(--muted); }
+  .check { display:flex; justify-content:space-between; gap:14px; padding:10px 0; border-top:1px solid var(--line); }
+  .check small { color:var(--muted); display:block; }
+  .pts { font-weight:700; white-space:nowrap; }
+  .alert { border-left:4px solid var(--warn); padding:8px 12px; margin:8px 0; background:#0d1330; border-radius:0 10px 10px 0; }
+  .alert.alert-level { border-color: var(--bad); }
+  .sample { display:inline-block; background:var(--warn); color:#201400; font-weight:700; border-radius:6px; padding:2px 8px; font-size:12px; vertical-align:middle; }
+  footer { color:var(--muted); font-size:13px; margin-top:24px; }
+  a { color:#a9bcff; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Tail<span>Guard</span></h1>
+  <p class="sub">A grounded due-diligence agent for long-tail Solana tokens. Paste a mint or a wallet:
+  TailGuard reads CoinGecko market/onchain data and Solana RPC state, then writes a memo where
+  every number names its source — liquidity depth, float, venue spread, and whether mint/freeze
+  authorities are really renounced.</p>
+
+  <div class="card">
+    <div class="row">
+      <input id="addr" placeholder="Solana token mint or wallet address" autocomplete="off">
+      <button id="tokenBtn">Analyze token</button>
+      <button id="walletBtn" class="ghost">Wallet exposure</button>
+      <button id="sampleBtn" class="ghost">Sample memo</button>
+    </div>
+    <p id="status" style="color:var(--muted);margin:12px 0 0"></p>
+  </div>
+
+  <div id="out"></div>
+
+  <footer>Market data by <a href="https://www.coingecko.com/en/api">CoinGecko API</a> · Solana state via public RPC ·
+  Scores and labels are TailGuard's own computation, not CoinGecko fields · Not financial advice.</footer>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const usd = (v) => v == null ? "n/a" : v >= 1e6 ? "$" + (v/1e6).toFixed(2) + "M" : v >= 1e3 ? "$" + (v/1e3).toFixed(1) + "k" : "$" + Number(v).toFixed(4);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+async function call(path) {
+  $("status").textContent = "Agent is reading CoinGecko + Solana RPC…";
+  const r = await fetch(path);
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.status);
+  $("status").textContent = "";
+  return j;
+}
+
+function renderMemo({ memo, alerts }) {
+  const color = memo.score >= 60 ? "var(--good)" : memo.score >= 45 ? "var(--warn)" : "var(--bad)";
+  $("out").innerHTML = `
+  <div class="card">
+    <div class="score">
+      <div class="grade" style="border-color:${color};color:${color}">${memo.grade}</div>
+      <div>
+        <h2 style="margin:0">${esc(memo.title)} ${memo.sample ? '<span class="sample">SAMPLE DATA</span>' : ""}</h2>
+        <p style="margin:6px 0;color:var(--muted)">${esc(memo.address ?? "")}</p>
+        <p style="margin:0"><b>${memo.score}/${memo.max}</b> — ${esc(memo.verdict)}</p>
+      </div>
+    </div>
+    <div class="stats">
+      <div class="stat"><small>Price</small><b>${usd(memo.priceUsd)}</b><small>${memo.priceChange24h == null ? "" : memo.priceChange24h.toFixed(1) + "% 24h"}</small></div>
+      <div class="stat"><small>Liquidity reserve</small><b>${usd(memo.totalReserveUsd)}</b><small>${memo.pools.length} top pool(s)</small></div>
+      <div class="stat"><small>Market cap / FDV</small><b>${usd(memo.marketCapUsd)}</b><small>FDV ${usd(memo.fdvUsd)}</small></div>
+      <div class="stat"><small>24h volume</small><b>${usd(memo.volume24hUsd)}</b><small>CoinGecko onchain</small></div>
+      <div class="stat"><small>Mint authority</small><b>${memo.mint ? (memo.mint.mintAuthority ? "LIVE" : "Renounced") : "n/a"}</b><small>Solana RPC</small></div>
+      <div class="stat"><small>Freeze authority</small><b>${memo.mint ? (memo.mint.freezeAuthority ? "LIVE" : "Renounced") : "n/a"}</b><small>Solana RPC</small></div>
+    </div>
+    ${memo.checks.map((c) => `<div class="check"><div><b>${esc(c.label)}</b><small>${esc(c.evidence)}</small></div><div class="pts">${c.points}/${c.max}</div></div>`).join("")}
+    ${alerts.map((a) => `<div class="alert ${a.level === "alert" ? "alert-level" : ""}"><b>${a.level.toUpperCase()}</b> ${esc(a.message)}</div>`).join("")}
+    <p style="color:var(--muted);font-size:13px">Sources: ${memo.sources.map((s) => esc(s.label)).join(" · ")}<br>${esc(memo.attribution)}</p>
+  </div>`;
+}
+
+function renderWallet(w) {
+  $("out").innerHTML = `<div class="card">
+    <h2 style="margin-top:0">Wallet exposure</h2>
+    <p style="color:var(--muted)">${esc(w.owner)} · SOL ${w.solBalance.toFixed(4)} · priced token value ${usd(w.totalUsd)}</p>
+    ${w.holdings.slice(0, 15).map((h) => `<div class="check"><div><b>${esc(h.mint.slice(0, 12))}…</b><small>amount ${h.amount}${h.change24h == null ? "" : " · " + h.change24h.toFixed(1) + "% 24h"}</small></div><div class="pts">${h.valueUsd == null ? "unpriced" : usd(h.valueUsd) + (h.share ? " (" + (h.share * 100).toFixed(1) + "%)" : "")}</div></div>`).join("")}
+    ${w.flags.map((f) => `<div class="alert"><b>FLAG</b> ${esc(f)}</div>`).join("")}
+    <p style="color:var(--muted);font-size:13px">${esc(w.attribution)}</p></div>`;
+}
+
+const run = (fn) => async () => { try { await fn(); } catch (e) { $("status").textContent = "Error: " + e.message; } };
+$("tokenBtn").onclick = run(async () => renderMemo(await call("/api/token?mint=" + encodeURIComponent($("addr").value.trim()))));
+$("walletBtn").onclick = run(async () => renderWallet(await call("/api/wallet?owner=" + encodeURIComponent($("addr").value.trim()))));
+$("sampleBtn").onclick = run(async () => renderMemo(await call("/api/sample")));
+if (new URLSearchParams(location.search).get("sample") === "1") $("sampleBtn").click();
+</script>
+</body>
+</html>
